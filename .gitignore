@@ -1,0 +1,17 @@
+work/publish-source.py
+*.tar.gz
+node_modules/
+work/
+.env*
+.dev.vars*
+
+# Generated outputs, deployment identity, credentials and local school records
+dist/
+.openai/hosting.json
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*-backup*.json
+*.pem
+*.key

@@ -1,0 +1,2 @@
+// Display stored transaction timestamps in the viewer's browser timezone.
+export function eventTimestamp(value){if(value===null||value===undefined||value==='')return null;const date=new Date(value);if(!Number.isFinite(date.getTime()))return null;return {iso:date.toISOString(),date:date.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}),time:date.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true})};}

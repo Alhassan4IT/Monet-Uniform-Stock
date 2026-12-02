@@ -1,0 +1,10 @@
+import {readFile,writeFile,mkdir,rm,cp} from 'node:fs/promises';
+import {build} from 'esbuild';
+await rm('dist',{recursive:true,force:true});await mkdir('dist/server',{recursive:true});await mkdir('dist/.openai',{recursive:true});
+const assets={};for(const f of ['index.html','app.js','style.css','catalogue.js','rules.js','signin.js','returns.js','activity-date.js','request-feedback.js','exchanges.js','stock-entry.js','icons.js','collection-records.js','refunds.js','cancellations.js','school-classes.js','backups.js','ui-actions.js','csv.js','stock-core.js','stock-app.js','stock-style.css'])assets['/'+(f==='index.html'?'':f)]={body:await readFile('app/'+f,'utf8'),type:f.endsWith('.html')?'text/html; charset=utf-8':f.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'};
+for(const f of ['index.html','app.js','style.css','catalogue.js','rules.js','signin.js','returns.js','activity-date.js','request-feedback.js','exchanges.js','stock-entry.js','icons.js','collection-records.js','refunds.js','cancellations.js','school-classes.js','backups.js','ui-actions.js','csv.js','stock-core.js','stock-app.js','stock-style.css'])assets['/demo/'+(f==='index.html'?'':f)]={body:await readFile('app/demo/'+f,'utf8'),type:f.endsWith('.html')?'text/html; charset=utf-8':f.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'};
+await mkdir('work/generated',{recursive:true});await writeFile('work/generated/assets.js','export default '+JSON.stringify(assets)+';');
+await build({entryPoints:['worker/index.js'],outfile:'dist/server/index.js',bundle:true,format:'esm',platform:'browser',target:'es2022'});
+try{await cp('.openai/hosting.json','dist/.openai/hosting.json');}catch(error){if(error.code!=='ENOENT')throw error;}await cp('drizzle','dist/drizzle',{recursive:true});
+await writeFile('dist/server/wrangler.json',JSON.stringify({name:'monet-uniform-room',main:'index.js',compatibility_date:'2026-11-01',d1_databases:[{binding:'DB',database_name:'monet-uniform-room',database_id:'local-preview',migrations_dir:'../../drizzle'}]},null,2));
+console.log('Worker and schema migrations packaged.');

@@ -1,0 +1,33 @@
+import {readJson,requireSameOrigin,rateLimit,signBackup,verifyBackupSignature} from './security.js';
+import {makeBackup,verifyBackup,restorePlan,MAX_BACKUP_BYTES,canonical} from '../app/backups.js';
+import {Problem} from './domain.js';
+const owner=a=>{if(a.role!=='Proprietor')throw new Problem('Only the proprietor can use backup and recovery.',403);};
+const json=body=>Response.json(body,{headers:{'cache-control':'no-store'}});
+const context=origin=>({environment:'shared',origin});
+async function history(db){const [audit,ledger,commands]=await Promise.all([db.prepare('SELECT * FROM audit ORDER BY revision').all(),db.prepare('SELECT * FROM stock_ledger ORDER BY created_at').all(),db.prepare('SELECT * FROM commands ORDER BY revision').all()]);return {audit:audit.results,ledger:ledger.results,commands:commands.results};}
+export async function exportBackup(db,snap,origin,env){const records=await history(db);const row=await db.prepare('SELECT revision FROM workspace WHERE id = ?').bind('main').first();if(row.revision!==snap.revision)throw new Problem('Records changed while preparing the backup. Please download again.',409);return signBackup(await makeBackup({...records,...context(origin),state:snap.state,revision:snap.revision}),env);}
+export async function recoveryRoute(request,db,a,snapshot,env){const url=new URL(request.url);if(url.pathname!=='/api/export'&&!url.pathname.startsWith('/api/recovery'))return null;owner(a);
+ if(request.method==='GET'&&url.pathname==='/api/export'){await rateLimit(db,a.id,'export',20,60000);return json(await exportBackup(db,await snapshot(),url.origin,env));}
+ if(request.method==='GET'&&url.pathname==='/api/recovery'){await rateLimit(db,a.id,'recovery-read',60,60000);const rows=await db.prepare("SELECT id,kind,revision,created_at FROM recovery_snapshots WHERE kind = 'safety' ORDER BY created_at DESC LIMIT 10").all();return json({copies:rows.results});}
+ if(request.method==='GET'&&url.pathname==='/api/recovery/file'){await rateLimit(db,a.id,'recovery-file',20,60000);const row=await db.prepare("SELECT body FROM recovery_snapshots WHERE id = ? AND kind IN ('safety','restored-source')").bind(url.searchParams.get('id')).first();if(!row)throw new Problem('Recovery copy not found.',404);return json(JSON.parse(row.body));}
+ if(request.method!=='POST'||url.pathname!=='/api/recovery/preview')throw new Problem('Route not found.',404);
+ requireSameOrigin(request);await rateLimit(db,a.id,'recovery-preview',10,60000);const input=await readJson(request,MAX_BACKUP_BYTES+10000);
+ let file,plan;const current=await snapshot();try{file=input.backup;await verifyBackupSignature(file,env);await verifyBackup(file,context(url.origin));plan=restorePlan(current.state,file);await mergedHistory(db,file);}catch(e){throw new Problem(e.message);}
+ const id=crypto.randomUUID(),now=new Date().toISOString();await db.prepare('INSERT INTO recovery_snapshots(id,kind,body,revision,created_at,actor_id) VALUES(?,?,?,?,?,?)').bind(id,'review',JSON.stringify(file),current.revision,now,a.id).run();
+ return json({id,revision:current.revision,summary:plan.summary,checksum:file.checksum,expiresAt:new Date(Date.parse(now)+15*60000).toISOString()});
+}
+export async function prepareRestore(db,a,current,data,origin,env){owner(a);if(data.confirmation!=='RESTORE'||data.confirmed!==true)throw new Problem('Type RESTORE and confirm you have reviewed the changes.');if(typeof data.reason!=='string'||!data.reason.trim()||data.reason.trim().length>1000)throw new Problem('Enter a recovery reason of up to 1,000 characters.');
+ const review=await db.prepare("SELECT * FROM recovery_snapshots WHERE id = ? AND kind = 'review' AND actor_id = ?").bind(data.reviewId,a.id).first();if(!review)throw new Problem('Review the backup file before restoring it.');if(Date.now()-Date.parse(review.created_at)>15*60000)throw new Problem('This review has expired. Select and review the file again.',409);if(review.revision!==current.revision)throw new Problem('Records changed after the review. Select and review the backup again.',409);
+ let plan;const file=JSON.parse(review.body);try{await verifyBackupSignature(file,env);await verifyBackup(file,context(origin));plan=restorePlan(current.state,file);await mergedHistory(db,file);}catch(e){throw new Problem(e.message);}
+ const safety=await exportBackup(db,current,origin,env),safetyId=crypto.randomUUID(),now=new Date().toISOString();
+ const merged=await mergedHistory(db,file),totals=new Map();for(const r of merged.ledger)totals.set(r.item_id,(totals.get(r.item_id)||0)+r.quantity);const balances=[...totals].map(([item_id,balance])=>({item_id,balance}));
+ if(balances.some(r=>r.balance!==0&&!plan.state.items.some(i=>i.id===r.item_id)))throw new Problem('The stock ledger refers to an item missing from the backup. Recovery needs a complete catalogue.');
+ const movements=plan.state.items.map(i=>({item:i.id,qty:i.stock-(totals.get(i.id)||0),reason:'Backup recovery reconciliation'})).filter(m=>m.qty);
+ for(const i of plan.state.items)i.version=Math.max(i.version||0,current.state.items.find(x=>x.id===i.id)?.version||0)+1;
+ const detail='Restored backup from '+file.exportedAt+'; source '+data.reviewId+'; safety copy '+safetyId+'. Reason: '+data.reason.trim();
+ plan.state.events.unshift({type:'Backup restored',detail,by:a.email,date:now,qty:0,amount:0});
+ return {state:plan.state,movements,detail,recovery:{safetyId,safety,reviewId:data.reviewId,now,archives:merged.missing}};
+}
+
+async function mergedHistory(db,file){const current=await history(db),missing={};for(const kind of ['audit','ledger','commands']){const existing=new Map(current[kind].map(r=>[r.id,r]));missing[kind]=[];for(const row of file[kind]){const saved=existing.get(row.id);if(saved&&canonical(saved)!==canonical(row))throw new Problem('The backup history conflicts with an existing '+kind+' record. Nothing was restored.');if(!saved){current[kind].push(row);missing[kind].push(row);}}}return {...current,missing};}
+export function importHistoryStatements(db,recovery,guard,key){const definitions=[['audit','audit',['id','actor_id','actor_email','action','details','revision','created_at']],['ledger','stock_ledger',['id','command_id','item_id','quantity','reason','actor_id','created_at']],['commands','commands',['id','actor_id','hash','revision','created_at']]];return definitions.filter(([kind])=>recovery.archives[kind].length).map(([kind,table,fields])=>db.prepare('INSERT INTO '+table+' ('+fields.join(',')+') SELECT '+fields.map(f=>"json_extract(value, '$."+f+"')").join(',')+' FROM json_each(?) WHERE EXISTS ('+guard+')').bind(JSON.stringify(recovery.archives[kind]),'main',key));}

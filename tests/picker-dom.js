@@ -1,0 +1,8 @@
+export function pickerDom({origin,portal,hash,fetchApi}){
+ const els=new Map(),rows=[],button={disabled:false,textContent:''};
+ const element=()=>({innerHTML:'',textContent:'',value:'',hidden:false,style:{},dataset:{},open:false,required:false,classList:{add(){},remove(){}},addEventListener(){},showModal(){this.open=true;},close(){this.open=false;},querySelector:()=>button,append(row){rows.push(row);},scrollIntoView(){},focus(){}});
+ globalThis.location={pathname:'/',origin,hash,search:'?portal='+portal};
+ globalThis.document={visibilityState:'visible',querySelector:key=>{if(!els.has(key))els.set(key,element());return els.get(key);},querySelectorAll:key=>key==='.stock-pick-row'?rows:[],body:{classList:{add(){},remove(){}}},createElement:()=>{const row=element(),check={checked:false,disabled:false},quantity={value:'1',disabled:true},note={textContent:''};row.querySelector=key=>key==='input[type="checkbox"]'?check:key==='input[type="number"]'?quantity:note;return row;},addEventListener(){}};
+ globalThis.window={addEventListener(){}};globalThis.localStorage={getItem:()=>null};globalThis.setInterval=()=>0;globalThis.FormData=class{constructor(form){this.values=form.values;}get(key){return this.values[key]??null;}};globalThis.fetch=fetchApi;
+ return {els,rows,find:id=>rows.find(row=>row.dataset.groupId===id),submit:()=>{const form=els.get('#stockForm');return form.onsubmit({preventDefault(){},target:form});},wait:async text=>{for(let n=0;n<100;n++){if(els.get('#stockRoot')?.innerHTML.includes(text))return;await new Promise(resolve=>setTimeout(resolve,5));}throw Error('Screen did not open');}};
+}
