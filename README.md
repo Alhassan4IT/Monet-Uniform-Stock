@@ -1,18 +1,25 @@
-> **GitHub source export:** This repository contains the latest Monet source from Sites commit `18864c779627367e05a0fcc45461db942ed311f3`. Production school records, runtime secrets, generated output and the live Sites project configuration are excluded.
->
-> **Cloudflare migration is not complete.** The current server trusts identity headers supplied by Sites. Do not expose it directly as an independent public Worker until a verified authentication layer replaces that trust boundary. Configure a new database and secrets privately; never accept identity headers directly from public clients.
+# Monet Uniform Stock — independent Cloudflare deployment
 
-## Development checks
+The independent Cloudflare Worker integration is now implemented. The server verifies Cloudflare Access JWTs with `jose`, rejects spoofed identity headers, and maps only the configured proprietor/staff accounts to server-enforced roles. The browser opens the verified account dashboard and signs out through Cloudflare; it no longer depends on ChatGPT sign-in when built for this deployment.
 
-Use Node.js 24 or a compatible release supporting `node:sqlite`.
+**Deployment is not yet complete:** configure the Access Application Audience and Worker secrets, deploy to the existing protected Worker, and finish live acceptance checks. The existing Sites app and school data remain separate. Existing Sites backups need a controlled cross-origin migration; copying files alone does not transfer records.
+
+Follow [the Cloudflare deployment guide](docs/CLOUDFLARE_DEPLOYMENT.md) for the exact binding, configuration, commands and remaining steps.
+
+## Local verification
+
+Use Node.js 24:
 
 ```sh
 npm ci
 npm test
 npm run build
+npx wrangler deploy --dry-run
 ```
 
-The build produces `dist/server/index.js`. Without a local `.openai/hosting.json`, it skips Sites-specific deployment identity. A successful build alone does not configure hosting, authentication, database bindings, data migration or backups. The published Monet school app is unchanged by this export.
+Source provenance: exported from Sites commit `18864c779627367e05a0fcc45461db942ed311f3`, followed by the independent Cloudflare changes tracked in this repository. Runtime secrets, school records and generated outputs are excluded.
+
+## Application and historical implementation notes
 
 # Monet Uniform Stock — simplified register
 
@@ -26,9 +33,9 @@ Existing catalogue IDs, stock balances, original sales, decisions, audit rows an
 
 Navy and white school inventory application. Main app records are stored centrally in Cloudflare D1. `/demo/` retains the separate browser-only prototype.
 
-## Accounts
+## Original Sites account integration (historical)
 
-Sites owns individual ChatGPT sign-in and account recovery. The hosting access policy restricts visitors; the application independently authorises each API request. `PROPRIETOR_EMAIL` and `STAFF_EMAIL` are configured as secret runtime settings. On first verified proprietor sign-in, server initialises two fixed account slots and 35 zero-stock catalogue records. Their verified site-specific identity IDs are bound on first login. There is no public registration or browser role switch in the shared app. The proprietor can disable staff API access immediately. Granting staff hosting access is separate and may send an invitation email.
+In the original Sites deployment, Sites owns individual ChatGPT sign-in and account recovery. The hosting access policy restricts visitors; the application independently authorises each API request. `PROPRIETOR_EMAIL` and `STAFF_EMAIL` are configured as secret runtime settings. On first verified proprietor sign-in, server initialises two fixed account slots and 35 zero-stock catalogue records. Their verified site-specific identity IDs are bound on first login. There is no public registration or browser role switch in the shared app. The proprietor can disable staff API access immediately. Granting staff hosting access is separate and may send an invitation email.
 
 ## Storage and consistency
 

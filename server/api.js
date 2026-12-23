@@ -5,26 +5,28 @@ import {upgradeCatalogue} from './catalogue-upgrade.js';
 import {initialState,execute,Problem} from './domain.js';
 const response=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',...(status===429?{'retry-after':'60'}:{})}});
 const getRow=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
-async function actor(request,env){
- const userId=request.headers.get('oai-authenticated-user-id'),email=request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
+async function actor(request,env,identity){
+ const userId=identity?identity.userId:request.headers.get('oai-authenticated-user-id'),email=(identity?identity.email:request.headers.get('oai-authenticated-user-email'))?.trim().toLowerCase();
  if(!userId||!email)throw new Problem('Please sign in with your individual account.',401);
  const db=env.DB;if(!db)throw new Problem('Shared storage is not connected yet.',503);
  let member=await getRow(db,'SELECT * FROM members WHERE user_id = ?',userId);
- if(!member&&email===env.PROPRIETOR_EMAIL?.toLowerCase()){
+ if(!member&&email===env.PROPRIETOR_EMAIL?.trim().toLowerCase()){
   const now=new Date().toISOString();await db.batch([
    db.prepare('INSERT OR IGNORE INTO members (id,user_id,email,role,enabled,created_at) VALUES (?,?,?,?,1,?)').bind('proprietor',userId,email,'Proprietor',now),
    db.prepare('INSERT OR IGNORE INTO workspace (id,revision,body) VALUES (?,0,?)').bind('main',JSON.stringify(initialState())),
-   ...(env.STAFF_EMAIL?[db.prepare('INSERT OR IGNORE INTO members (id,user_id,email,role,enabled,created_at) VALUES (?,NULL,?,?,1,?)').bind('staff',env.STAFF_EMAIL.toLowerCase(),'Uniform-room Staff',now)]:[])
+   ...(env.STAFF_EMAIL?[db.prepare('INSERT OR IGNORE INTO members (id,user_id,email,role,enabled,created_at) VALUES (?,NULL,?,?,1,?)').bind('staff',env.STAFF_EMAIL.trim().toLowerCase(),'Uniform-room Staff',now)]:[])
   ]);member=await getRow(db,'SELECT * FROM members WHERE user_id = ?',userId);
  }
  if(!member){const candidate=await getRow(db,'SELECT * FROM members WHERE email = ? AND user_id IS NULL AND enabled = 1',email);if(candidate){await db.prepare('UPDATE members SET user_id = ? WHERE id = ? AND user_id IS NULL AND enabled = 1').bind(userId,candidate.id).run();member=await getRow(db,'SELECT * FROM members WHERE user_id = ?',userId);}}
  if(!member||member.enabled!==1||!['Proprietor','Uniform-room Staff'].includes(member.role))throw new Problem('This account does not have active access. Contact the school proprietor.',403);
+ const expectedRole=email===env.PROPRIETOR_EMAIL?.trim().toLowerCase()?'Proprietor':email===env.STAFF_EMAIL?.trim().toLowerCase()?'Uniform-room Staff':null;
+ if(identity&&(member.email!==email||member.role!==expectedRole))throw new Problem('This identity does not match its configured school role.',403);
  return {id:member.id,userId,email:member.email,role:member.role};
 }
 async function snapshot(db,a){const row=await upgradeCatalogue(db);if(!row)throw new Problem('The proprietor must initialise the workspace first.',409);const members=a.role==='Proprietor'?(await db.prepare('SELECT id,email,role,enabled,user_id FROM members ORDER BY role').all()).results.map(m=>({id:m.id,email:m.email,role:m.role,enabled:!!m.enabled,joined:!!m.user_id})):[];return {state:JSON.parse(row.body),revision:row.revision,actor:a,members};}
 async function hash(v){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(v)));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}
 export async function api(request,env,options={}){try{
- const url=new URL(request.url);const a=await actor(request,env),db=env.DB;await rateLimit(db,a.id,'request',360,60000);const visibleSnapshot=async()=>{const result=await snapshot(db,a);return options.simple?{...result,actor:{id:a.id,email:a.email,role:a.role},state:publicStockState(result.state,a)}:result;};
+ const url=new URL(request.url);const a=await actor(request,env,options.identity),db=env.DB;await rateLimit(db,a.id,'request',360,60000);const visibleSnapshot=async()=>{const result=await snapshot(db,a);return options.simple?{...result,actor:{id:a.id,email:a.email,role:a.role},state:publicStockState(result.state,a)}:result;};
  if(request.method==='GET'&&url.pathname==='/api/state'){await rateLimit(db,a.id,'read',240,60000);return response(await visibleSnapshot());}
  const recoveryResponse=await recoveryRoute(request,db,a,()=>snapshot(db,a),env);if(recoveryResponse)return recoveryResponse;
  if(request.method!=='POST'||url.pathname!=='/api/action')throw new Problem('Route not found.',404);

@@ -15,3 +15,6 @@ dist/
 *-backup*.json
 *.pem
 *.key
+
+# Local Cloudflare cache and emulator state
+.wrangler/

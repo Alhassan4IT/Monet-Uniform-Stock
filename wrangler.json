@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "monet-uniform-stock",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "vars": {
+    "APP_ORIGIN": "https://monet-uniform-stock.alhassanediye2017.workers.dev",
+    "CF_ACCESS_TEAM_DOMAIN": "bold-resonance-a33a.cloudflareaccess.com"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "monet-uniform-stock-db",
+      "database_id": "01883150-9ace-4d8d-b7c4-ca9296036cf3",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "account_id": "c9459db226f945ebfd75c24afa922658"
+}
